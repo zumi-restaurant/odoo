@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="thermometer_reading_view_list" model="ir.ui.view">
+        <field name="name">thermometer.reading.list</field>
+        <field name="model">thermometer.reading</field>
+        <field name="arch" type="xml">
+            <list string="Temperature" create="false" edit="false">
+                <field name="measured_at"/>
+                <field name="sensor_serial"/>
+                <field name="temperature"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="thermometer_reading_view_form" model="ir.ui.view">
+        <field name="name">thermometer.reading.form</field>
+        <field name="model">thermometer.reading</field>
+        <field name="arch" type="xml">
+            <form string="Temperature" create="false" edit="false">
+                <sheet>
+                    <group>
+                        <field name="measured_at"/>
+                        <field name="sensor_serial"/>
+                        <field name="temperature"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="thermometer_reading_view_graph" model="ir.ui.view">
+        <field name="name">thermometer.reading.graph</field>
+        <field name="model">thermometer.reading</field>
+        <field name="arch" type="xml">
+            <graph string="Temperature" type="line" sample="0">
+                <field name="measured_at"/>
+                <field name="temperature" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="thermometer_reading_view_search" model="ir.ui.view">
+        <field name="name">thermometer.reading.search</field>
+        <field name="model">thermometer.reading</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="sensor_serial"/>
+                <filter name="group_sensor" string="Sensor" context="{'group_by': 'sensor_serial'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="thermometer_reading_action" model="ir.actions.act_window">
+        <field name="name">Temperature</field>
+        <field name="res_model">thermometer.reading</field>
+        <field name="view_mode">list,graph,form</field>
+    </record>
+
+    <menuitem
+        id="menu_thermometer_reading"
+        name="Temperature"
+        parent="iot.iot_menu_root"
+        action="thermometer_reading_action"
+        sequence="40"/>
+</odoo>

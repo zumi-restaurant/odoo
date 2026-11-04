@@ -1,0 +1,16 @@
+[Unit]
+Description=DS18B20 thermometer for Odoo IoT
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=icestudio
+ExecStart=/usr/bin/python3 /opt/thermometer/thermometer_server.py
+Environment=THERMOMETER_PORT=8071
+EnvironmentFile=-/etc/thermometer.env
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
