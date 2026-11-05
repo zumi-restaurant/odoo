@@ -1,4 +1,8 @@
-"""Report a configured KERN scale only while its TCP port accepts a connection."""
+"""Report a configured KERN scale only while its TCP port accepts a connection.
+
+A scale that stops answering is left out of the box report. Odoo keeps the
+record and marks it disconnected. It is reported again when the port answers.
+"""
 
 import logging
 import socket

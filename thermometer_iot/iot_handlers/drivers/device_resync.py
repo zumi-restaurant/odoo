@@ -5,10 +5,10 @@ to the box serial number. The token saved on this box does not match, and the
 Ethernet address is not the serial, so the stock report never lands. The
 report below uses the serial number for that lookup.
 
-The box already sends the list when a driver connects or disconnects. It does
-not send the list on a timer. A device is registered only while its driver is
-connected, so a switched-off device is absent from the next report. Deleting
-that record in Odoo leaves it deleted.
+The box sends the list when a device starts or stops answering. It does not
+send the list on a timer. The list contains only devices that answered. Odoo
+keeps the other records and marks them disconnected. A deleted record stays
+deleted until that device answers again.
 """
 
 import logging

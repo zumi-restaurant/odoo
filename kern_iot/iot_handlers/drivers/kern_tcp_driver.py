@@ -87,9 +87,13 @@ class KernTcpDriver(Driver):
         _logger.info("KERN scale %s reader stopped", self.device_identifier)
 
     def disconnect(self):
+        self.reachable = False
         self._stopped.set()
         self._close_socket()
-        super().disconnect()
+        try:
+            super().disconnect()
+        except KeyError:
+            return
 
     def _read_once(self, data):
         """One SI reading. The return value becomes the action result, in grams."""

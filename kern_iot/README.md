@@ -32,7 +32,7 @@ A background poll keeps the weight on the IoT Box and does not post it to Odoo. 
 
 Each scale has one driver thread and one socket. The thread sends `SI`, keeps bytes until CRLF, and sends the next command only after the current response. The stored weight changes when the weight or status changes, not on every identical poll.
 
-The interface reports a scale only when its TCP port accepts a connection, or while that scale's driver is already connected. It does not open a second socket during a live session. When the scale stops answering, the driver leaves the list. The next check is local, about 15 seconds later. Odoo receives one device report when the scale appears or disappears.
+The interface puts a scale in the box report only when its TCP port accepts a connection, or while that scale's driver is already connected. It does not open a second socket during a live session. When the scale stops answering, it leaves the report. Odoo keeps the device record and marks it disconnected. The next check is local, about 15 seconds later. When the scale answers again, one report marks it connected, or creates the record if it was deleted.
 
 ## Configuration
 

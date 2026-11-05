@@ -46,7 +46,7 @@ The IoT event is the current value. It is not a history. Odoo.sh cannot poll the
 
 Each probe has one driver thread and one socket on the IoT Box. The thread sends `T`, keeps bytes until CRLF, and sends the next command only after the current response.
 
-The interface reports a probe only when its TCP port accepts a connection, or while that probe's driver is already connected. It does not open a second socket during a live session. When the host stops answering, the driver leaves the list. The next check is local, about 15 seconds later. Odoo receives one device report when the probe appears or disappears.
+The interface puts a probe in the box report only when its TCP port accepts a connection, or while that probe's driver is already connected. It does not open a second socket during a live session. When the host stops answering, it leaves the report. Odoo keeps the device record and marks it disconnected. The next check is local, about 15 seconds later. When the probe answers again, one report marks it connected, or creates the record if it was deleted.
 
 ## Configuration
 
