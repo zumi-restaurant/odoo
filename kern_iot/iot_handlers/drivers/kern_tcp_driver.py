@@ -50,6 +50,7 @@ class KernTcpDriver(Driver):
         self._state_lock = Lock()
         self._frames = FrameBuffer()
         self._last_signature = None
+        self.reachable = True
         self._actions["read_once"] = self._read_once
         self.data.update(no_connection_payload())
 
@@ -76,7 +77,7 @@ class KernTcpDriver(Driver):
                 if not isinstance(exc, OSError):
                     _logger.exception("KERN scale %s reader failed", self.device_identifier)
                 self._handle_connection_failure(exc)
-                continue
+                break
             with self._state_lock:
                 self._backoff = self._backoff_start
             self._publish_readings(readings)
@@ -201,16 +202,16 @@ class KernTcpDriver(Driver):
         # reading when a session asks for it.
 
     def _handle_connection_failure(self, exc):
+        # Leave the reported list. The interface adds the scale again only
+        # after its port accepts a new connection.
+        self.reachable = False
         self._close_socket()
         _logger.warning(
-            "KERN scale %s at %s:%s is not reachable: %s. Retrying in %.0f s",
-            self.device_identifier, self._host, self._port, exc, self._backoff,
+            "KERN scale %s at %s:%s stopped answering: %s",
+            self.device_identifier, self._host, self._port, exc,
         )
         self._publish(no_connection_payload())
-        if self._stopped.wait(self._backoff):
-            return
-        with self._state_lock:
-            self._backoff = min(self._backoff * 2, self._backoff_max)
+        self.disconnect()
 
     def _active_socket(self):
         with self._socket_lock:

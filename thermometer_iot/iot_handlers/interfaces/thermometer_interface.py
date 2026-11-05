@@ -1,6 +1,8 @@
-"""Declare configured DS18B20 hosts. This interface does not open connections."""
+"""Report a configured DS18B20 host only while its TCP port accepts a connection."""
 
 import logging
+import socket
+import time
 
 from odoo.addons.iot_drivers.interface import Interface
 
@@ -19,16 +21,62 @@ THERMOMETERS = (
     },
 )
 
+PROBE_TIMEOUT = 1.0
+PROBE_AGAIN_AFTER = 15.0
+
+
+def connected_driver(identifier):
+    """The live driver, if this probe is already registered on the box."""
+    try:
+        from odoo.addons.iot_drivers.main import iot_devices
+    except Exception:
+        return None
+    return iot_devices.get(identifier)
+
+
+def port_accepts_connection(host, port, timeout=PROBE_TIMEOUT):
+    """Open and close one TCP connection. The thermometer driver is not running yet."""
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
 
 class ThermometerInterface(Interface):
     _loop_delay = 3
 
+    def __init__(self):
+        super().__init__()
+        self._quiet_until = {}
+
     def get_devices(self):
         devices = {}
+        now = time.monotonic()
         for probe in THERMOMETERS:
             identifier = probe.get("identifier")
             if not identifier or identifier in devices:
                 _logger.error("Thermometer identifier missing or duplicated: %s", identifier)
                 continue
-            devices[identifier] = dict(probe)
+            if self._reportable(identifier, probe, now):
+                devices[identifier] = dict(probe)
         return devices
+
+    def _reportable(self, identifier, probe, now):
+        # A connected driver already holds the socket. A second probe would
+        # race that connection.
+        current = connected_driver(identifier)
+        if current is not None and getattr(current, "reachable", False):
+            self._quiet_until.pop(identifier, None)
+            return True
+        if self._quiet_until.get(identifier, 0) > now:
+            return False
+        if port_accepts_connection(probe["host"], probe["port"]):
+            self._quiet_until.pop(identifier, None)
+            return True
+        self._quiet_until[identifier] = now + PROBE_AGAIN_AFTER
+        _logger.info(
+            "Thermometer %s at %s:%s is not answering",
+            identifier, probe.get("host"), probe.get("port"),
+        )
+        return False

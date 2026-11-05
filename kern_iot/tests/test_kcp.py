@@ -344,9 +344,27 @@ class TestKernTcpDriver(TestCase):
         self.assertTrue(self.created[0][2].closed)
         self.assertIsNone(driver._socket)
 
-    def test_interface_lists_each_configured_scale_without_connecting(self):
+    def test_connection_failure_removes_the_scale_from_the_list(self):
+        driver = self._driver()
+        self.assertTrue(driver.reachable)
+        with self.assertLogs(
+            "odoo.addons.iot_drivers.iot_handlers.drivers.kern_tcp_driver",
+            level="WARNING",
+        ):
+            driver._handle_connection_failure(OSError("network unreachable"))
+        self.assertFalse(driver.reachable)
+        self.assertTrue(driver._stopped.is_set())
+        self.assertIsNone(driver._socket)
+
+    def test_interface_lists_a_scale_only_when_its_port_answers(self):
         interface_module = self.modules["interface"]
         original = interface_module.SCALES
+        probes = []
+
+        def probe(host, port, timeout=1.0):
+            probes.append((host, port, timeout))
+            return host == "10.0.0.8"
+
         interface_module.SCALES = (
             original[0],
             {
@@ -357,18 +375,47 @@ class TestKernTcpDriver(TestCase):
                 "protocol": "kcp",
             },
         )
+        original_probe = interface_module.port_accepts_connection
+        interface_module.port_accepts_connection = probe
         try:
-            devices = interface_module.KernTcpInterface().get_devices()
+            interface = interface_module.KernTcpInterface()
+            devices = interface.get_devices()
+            self.assertEqual(set(devices), {"kern-ixc-10-0-0-8"})
+            self.assertEqual(devices["kern-ixc-10-0-0-8"]["host"], "10.0.0.8")
+            devices["kern-ixc-10-0-0-8"]["host"] = "changed"
+            self.assertEqual(set(interface.get_devices()), {"kern-ixc-10-0-0-8"})
         finally:
             interface_module.SCALES = original
-        self.assertEqual(set(devices), {"kern-ixc-192-168-178-150", "kern-ixc-10-0-0-8"})
-        self.assertEqual(devices["kern-ixc-10-0-0-8"]["host"], "10.0.0.8")
-        devices["kern-ixc-192-168-178-150"]["host"] = "changed"
+            interface_module.port_accepts_connection = original_probe
+        self.assertEqual(
+            [host for host, _port, _timeout in probes],
+            ["192.168.178.150", "10.0.0.8", "10.0.0.8"],
+        )
         self.assertEqual(original[0]["host"], "192.168.178.150")
         self.assertEqual(_INTERFACE_PATH.read_text().count("192.168.178.150"), 1)
         driver_cls = self.modules["driver"].KernTcpDriver
         self.assertTrue(driver_cls.supported(original[0]))
         self.assertFalse(driver_cls.supported({"host": "10.0.0.8", "port": 23}))
+
+    def test_interface_keeps_a_connected_scale_without_opening_another_socket(self):
+        interface_module = self.modules["interface"]
+
+        class Live:
+            reachable = True
+
+        def probe(host, port, timeout=1.0):
+            raise AssertionError("probe while the driver is connected")
+
+        original_lookup = interface_module.connected_driver
+        original_probe = interface_module.port_accepts_connection
+        interface_module.connected_driver = lambda identifier: Live()
+        interface_module.port_accepts_connection = probe
+        try:
+            devices = interface_module.KernTcpInterface().get_devices()
+        finally:
+            interface_module.connected_driver = original_lookup
+            interface_module.port_accepts_connection = original_probe
+        self.assertEqual(set(devices), {"kern-ixc-192-168-178-150"})
 
     def _driver(self):
         self.driver = self.modules["driver"].KernTcpDriver("kern-test", {

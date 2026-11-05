@@ -6,8 +6,9 @@ Ethernet address is not the serial, so the stock report never lands. The
 report below uses the serial number for that lookup.
 
 The box already sends the list when a driver connects or disconnects. It does
-not send the list on a timer. A deleted thermometer or KERN record is put
-back by the Odoo module, without another report.
+not send the list on a timer. A device is registered only while its driver is
+connected, so a switched-off device is absent from the next report. Deleting
+that record in Odoo leaves it deleted.
 """
 
 import logging

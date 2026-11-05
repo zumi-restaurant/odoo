@@ -306,9 +306,27 @@ class TestThermometerDriver(TestCase):
         self.assertTrue(self.created[0][2].closed)
         self.assertIsNone(driver._socket)
 
-    def test_interface_lists_the_configured_probe_without_connecting(self):
+    def test_connection_failure_removes_the_probe_from_the_list(self):
+        driver = self._driver()
+        self.assertTrue(driver.reachable)
+        with self.assertLogs(
+            "odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_driver",
+            level="WARNING",
+        ):
+            driver._handle_connection_failure(OSError("network unreachable"))
+        self.assertFalse(driver.reachable)
+        self.assertTrue(driver._stopped.is_set())
+        self.assertIsNone(driver._socket)
+
+    def test_interface_lists_a_probe_only_when_its_port_answers(self):
         interface_module = self.modules["interface"]
         original = interface_module.THERMOMETERS
+        probes = []
+
+        def probe(host, port, timeout=1.0):
+            probes.append((host, port, timeout))
+            return host == "10.0.0.8"
+
         interface_module.THERMOMETERS = (
             original[0],
             {
@@ -320,21 +338,47 @@ class TestThermometerDriver(TestCase):
                 "sensor_serial": "28-aaaaaaaaaaaa",
             },
         )
+        original_probe = interface_module.port_accepts_connection
+        interface_module.port_accepts_connection = probe
         try:
-            devices = interface_module.ThermometerInterface().get_devices()
+            interface = interface_module.ThermometerInterface()
+            devices = interface.get_devices()
+            self.assertEqual(set(devices), {"thermometer-28-aaaaaaaaaaaa"})
+            self.assertEqual(devices["thermometer-28-aaaaaaaaaaaa"]["host"], "10.0.0.8")
+            devices["thermometer-28-aaaaaaaaaaaa"]["host"] = "changed"
+            self.assertEqual(set(interface.get_devices()), {"thermometer-28-aaaaaaaaaaaa"})
         finally:
             interface_module.THERMOMETERS = original
+            interface_module.port_accepts_connection = original_probe
         self.assertEqual(
-            set(devices),
-            {"thermometer-28-0b2574ff5d82", "thermometer-28-aaaaaaaaaaaa"},
+            [host for host, _port, _timeout in probes],
+            ["192.168.178.38", "10.0.0.8", "10.0.0.8"],
         )
-        self.assertEqual(devices["thermometer-28-aaaaaaaaaaaa"]["host"], "10.0.0.8")
-        devices["thermometer-28-0b2574ff5d82"]["host"] = "changed"
         self.assertEqual(original[0]["host"], "192.168.178.38")
         self.assertEqual(_INTERFACE_PATH.read_text().count("192.168.178.38"), 1)
         driver_cls = self.modules["driver"].ThermometerDriver
         self.assertTrue(driver_cls.supported(original[0]))
         self.assertFalse(driver_cls.supported({"host": "10.0.0.8", "port": 8071}))
+
+    def test_interface_keeps_a_connected_probe_without_opening_another_socket(self):
+        interface_module = self.modules["interface"]
+
+        class Live:
+            reachable = True
+
+        def probe(host, port, timeout=1.0):
+            raise AssertionError("probe while the driver is connected")
+
+        original_lookup = interface_module.connected_driver
+        original_probe = interface_module.port_accepts_connection
+        interface_module.connected_driver = lambda identifier: Live()
+        interface_module.port_accepts_connection = probe
+        try:
+            devices = interface_module.ThermometerInterface().get_devices()
+        finally:
+            interface_module.connected_driver = original_lookup
+            interface_module.port_accepts_connection = original_probe
+        self.assertEqual(set(devices), {"thermometer-28-0b2574ff5d82"})
 
     def _driver(self):
         self.driver = self.modules["driver"].ThermometerDriver("thermometer-test", {
