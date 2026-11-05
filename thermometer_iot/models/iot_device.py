@@ -43,5 +43,7 @@ class IotDevice(models.Model):
         alive = set(self.env["iot.box"].browse({row["iot_id"] for row in keep}).exists().ids)
         rows = [row for row in keep if row["iot_id"] in alive]
         if rows:
-            self.with_context(zumi_skip_recreate=True).create(rows)
+            # The person deleting the device may not have create access.
+            # The record is restored by the system, not by that user.
+            self.sudo().with_context(zumi_skip_recreate=True).create(rows)
         return result
