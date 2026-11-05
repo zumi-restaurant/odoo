@@ -20,6 +20,7 @@ except ImportError:
 
 _MODULE_ROOT = Path(__file__).resolve().parents[1]
 _PROTOCOL_PATH = _MODULE_ROOT / "iot_handlers" / "drivers" / "thermometer_protocol.py"
+_JOURNAL_PATH = _MODULE_ROOT / "iot_handlers" / "drivers" / "thermometer_journal.py"
 _INTERFACE_PATH = _MODULE_ROOT / "iot_handlers" / "interfaces" / "thermometer_interface.py"
 _DRIVER_PATH = _MODULE_ROOT / "iot_handlers" / "drivers" / "thermometer_driver.py"
 _SERVER_PATH = _MODULE_ROOT / "pi" / "thermometer_server.py"
@@ -306,6 +307,45 @@ class TestThermometerDriver(TestCase):
         self.assertTrue(self.created[0][2].closed)
         self.assertIsNone(driver._socket)
 
+    def test_journal_stores_one_reading_per_minute(self):
+        journal = self.modules["journal"]
+        calls = []
+
+        def post(payload):
+            calls.append(payload["result"])
+            return True
+
+        payload = {"status": "success", "result": 23, "sensor_serial": _SERIAL}
+        last = journal.store_reading(payload, post, now=120, last_minute=None)
+        last = journal.store_reading(payload, post, now=150, last_minute=last)
+        last = journal.store_reading(payload, post, now=180, last_minute=last)
+        self.assertEqual(calls, [23, 23])
+        self.assertEqual(last, 3)
+
+    def test_journal_retries_the_same_minute_after_a_failed_post(self):
+        journal = self.modules["journal"]
+        calls = []
+
+        def post(payload):
+            calls.append(payload["result"])
+            return len(calls) == 2
+
+        payload = {"status": "success", "result": 23, "sensor_serial": _SERIAL}
+        last = journal.store_reading(payload, post, now=120, last_minute=None)
+        self.assertIsNone(last)
+        last = journal.store_reading(payload, post, now=121, last_minute=last)
+        self.assertEqual(last, 2)
+        self.assertEqual(len(calls), 2)
+
+    def test_journal_ignores_a_failed_reading(self):
+        journal = self.modules["journal"]
+
+        def post(payload):
+            raise AssertionError(payload)
+
+        payload = {"status": "error", "result": 0, "sensor_serial": ""}
+        self.assertIsNone(journal.store_reading(payload, post, now=120, last_minute=None))
+
     def test_connection_failure_removes_the_probe_from_the_list(self):
         driver = self._driver()
         self.assertTrue(driver.reachable)
@@ -461,6 +501,10 @@ def _load_driver_modules():
         "odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_protocol",
         _PROTOCOL_PATH,
     )
+    journal = _load_file(
+        "odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_journal",
+        _JOURNAL_PATH,
+    )
     interface = _load_file(
         "odoo.addons.iot_drivers.iot_handlers.interfaces.thermometer_interface",
         _INTERFACE_PATH,
@@ -472,6 +516,7 @@ def _load_driver_modules():
     return {
         "interface": interface,
         "driver": driver,
+        "journal": journal,
         "events": event_module,
     }
 

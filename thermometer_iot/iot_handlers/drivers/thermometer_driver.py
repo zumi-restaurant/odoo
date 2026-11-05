@@ -10,6 +10,10 @@ import socket
 from threading import Lock
 
 from odoo.addons.iot_drivers.driver import Driver
+from odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_journal import (
+    post_reading,
+    store_reading,
+)
 from odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_protocol import (
     LineBuffer,
     TemperatureReading,
@@ -54,6 +58,7 @@ class ThermometerDriver(Driver):
         self._state_lock = Lock()
         self._lines = LineBuffer()
         self._last_signature = None
+        self._journal_minute = None
         self.reachable = True
         self._actions["read_once"] = self._read_once
         self.data.update(no_connection_payload())
@@ -84,7 +89,12 @@ class ThermometerDriver(Driver):
                 break
             with self._state_lock:
                 self._backoff = self._backoff_start
-            self._publish_reading(reading)
+            payload = self._publish_reading(reading)
+            self._journal_minute = store_reading(
+                payload,
+                post_reading,
+                last_minute=self._journal_minute,
+            )
             if self._stopped.wait(self._poll_interval):
                 break
         self._close_socket()
@@ -182,9 +192,8 @@ class ThermometerDriver(Driver):
                 "Thermometer %s reports %s%s",
                 self.device_identifier, payload["temperature_status"], detail,
             )
-        # The value stays on this box. Odoo 20 rejects a push that has no
-        # browser session, and a poll has none. Driver.action() reports the
-        # reading when a session asks for it.
+        # The live value stays on this box. A separate journal stores one row
+        # per minute. Driver.action() still answers the session that asks.
 
     def _handle_connection_failure(self, exc):
         # Leave the reported list. The interface adds the probe again only

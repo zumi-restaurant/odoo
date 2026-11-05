@@ -10,6 +10,7 @@ button.
 import logging
 
 from odoo import http
+from odoo.exceptions import ValidationError
 from odoo.http import request
 from odoo.addons.iot.controllers.main import IoTController
 
@@ -17,6 +18,40 @@ _logger = logging.getLogger(__name__)
 
 
 class ZumiIotController(IoTController):
+    @http.route(
+        "/iot/thermometer_reading",
+        type="jsonrpc",
+        auth="public",
+        cors="*",
+        csrf=False,
+        save_session=False,
+    )
+    def iot_thermometer_reading(self, iot_box, sensor_serial, temperature):
+        """One journal row for a probe this box is allowed to report."""
+        box = self._zumi_find_box(iot_box or {})
+        if not box or not self._zumi_has_sensor(box, sensor_serial):
+            return False
+        try:
+            reading_id = request.env["thermometer.reading"].sudo().log_reading(
+                sensor_serial,
+                temperature,
+            )
+        except ValidationError:
+            _logger.warning("Rejected thermometer reading %s", sensor_serial)
+            return False
+        return bool(reading_id)
+
+    @staticmethod
+    def _zumi_has_sensor(box, sensor_serial):
+        serial = str(sensor_serial or "").strip().lower()
+        if not serial:
+            return False
+        marker = "thermometer-" + serial
+        for device in box.device_ids:
+            if device.type == "thermometer" and (device.identifier or "").lower() == marker:
+                return True
+        return False
+
     @http.route()
     def iot_box_setup(self, iot_box, devices=None):
         result = super().iot_box_setup(iot_box, devices)

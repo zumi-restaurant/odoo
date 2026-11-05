@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from odoo import api, fields, models
@@ -25,10 +26,28 @@ class ThermometerReading(models.Model):
 
     @api.model
     def log_reading(self, sensor_serial, temperature):
-        """Store one Celsius reading. Called by the thermometer host over JSON-2."""
+        """Store one Celsius reading for this clock minute.
+
+        A second call for the same sensor in the same minute returns the row
+        that is already there.
+        """
+        serial = str(sensor_serial).strip().lower()
+        value = self._celsius(temperature)
+        now = fields.Datetime.now()
+        if isinstance(now, str):
+            now = fields.Datetime.to_datetime(now)
+        minute_start = now.replace(second=0, microsecond=0)
+        existing = self.search([
+            ("sensor_serial", "=", serial),
+            ("measured_at", ">=", minute_start),
+            ("measured_at", "<", minute_start + timedelta(minutes=1)),
+        ], limit=1)
+        if existing:
+            return existing.id
         reading = self.create({
-            "sensor_serial": sensor_serial,
-            "temperature": self._celsius(temperature),
+            "sensor_serial": serial,
+            "temperature": value,
+            "measured_at": now,
         })
         return reading.id
 

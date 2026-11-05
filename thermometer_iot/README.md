@@ -1,6 +1,6 @@
 # Thermometer IoT
 
-Odoo 20 IoT driver for a DS18B20 probe on the local network. The probe stays on its own Raspberry Pi. The IoT Box polls that Pi and publishes degrees Celsius. A separate journal stores one row per minute when API credentials are set.
+Odoo 20 IoT driver for a DS18B20 probe on the local network. The probe stays on its own Raspberry Pi. The IoT Box polls that Pi, keeps the current value, and stores one row per minute under IoT → Temperature.
 
 It does not replace the KERN scale driver.
 
@@ -34,13 +34,11 @@ and waits for one CRLF line:
 | `invalid` | `ERR`, a bad line, or the wrong serial | `error` | `0` |
 | `no_connection` | TCP connect, read, or timeout failed | `error` | `0` |
 
-A background poll keeps the value on the IoT Box and does not post it to Odoo. Odoo 20 rejects that post when it has no browser session. `read_once` still returns the value to the session that asked for it. The same value is not stored again until it changes.
+A background poll keeps the current value on the IoT Box. It does not push that value through the browser channel. `read_once` still returns the value to the session that asked for it.
 
 ## Journal
 
-The IoT event is the current value. It is not a history. Odoo.sh cannot poll the office network, so the thermometer Pi writes the history itself.
-
-`POST /json/2/thermometer.reading/log_reading` with the API key of an internal user. The body is `sensor_serial` and `temperature`. Rows appear under IoT → Temperature. The default interval is 60 seconds.
+Once a minute, after a successful poll, the IoT Box posts the reading to `/iot/thermometer_reading`. Odoo stores one row per sensor per clock minute under IoT → Temperature. The same minute is not stored twice. A minute with no successful reading has no row. The thermometer Pi does not need an API key for this.
 
 ## Connection
 
@@ -77,18 +75,7 @@ Timeouts, unless a probe dict overrides them: connect 5 seconds, read 3 seconds,
 4. Install **Thermometer IoT** on the Odoo.sh database. The IoT app must already be installed.
 5. Enable custom handlers on the IoT Box.
 6. Restart the IoT Box, or use its load-handlers action, so it downloads `/iot/get_handlers` and restarts.
-7. The probe appears as **DS18B20**, type thermometer, connection network.
-
-To store the journal, create an API key for an internal user and put this in `/etc/thermometer.env` on the Pi. That file is not part of this module.
-
-```text
-ODOO_URL=https://example.odoo.com
-ODOO_DB=example
-ODOO_API_KEY=
-THERMOMETER_LOG_INTERVAL=60
-```
-
-Then `sudo systemctl restart thermometer`. Without those two Odoo variables the TCP service still answers the IoT Box.
+7. The probe appears as **DS18B20**, type thermometer, connection network. About a minute later the first row appears under IoT → Temperature.
 
 Port 8071 is for the local network. Do not publish it on the router.
 
