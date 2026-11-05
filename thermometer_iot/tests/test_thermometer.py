@@ -259,14 +259,22 @@ class TestThermometerDriver(TestCase):
             "unit": "C",
             "temperature_status": "ok",
         })
-        self.assertEqual(driver._read_once({}), 0)
+        with self.assertLogs(
+            "odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_driver",
+            level="WARNING",
+        ):
+            self.assertEqual(driver._read_once({}), 0)
         self.assertEqual(driver.data["temperature_status"], "no_connection")
         self.assertTrue(self.created[0][2].closed)
 
     def test_error_line_is_not_a_disconnect(self):
         self.scripts = [[b"ERR\r\n"]]
         driver = self._driver()
-        self.assertEqual(driver._read_once({}), 0)
+        with self.assertLogs(
+            "odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_driver",
+            level="WARNING",
+        ):
+            self.assertEqual(driver._read_once({}), 0)
         self.assertEqual(driver.data["temperature_status"], "invalid")
         self.assertFalse(self.created[0][2].closed)
 

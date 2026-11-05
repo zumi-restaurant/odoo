@@ -69,11 +69,47 @@ def _ignore_startup_disconnect():
             module.disconnect_from_server = _disconnect
 
 
+def _keep_readings_on_the_box():
+    """Odoo 20 rejects /iot/box/send_websocket when session_id is missing.
+
+    A background poll has no browser session. Sending it writes a traceback
+    on every temperature or weight change. An action result includes the
+    session, and that result is still delivered.
+    """
+    from odoo.addons.iot_drivers import event_manager as event_manager_module
+
+    if getattr(event_manager_module, "_zumi_skip_unsolicited", False):
+        return
+    event_manager_module._zumi_skip_unsolicited = True
+    real_send = event_manager_module.send_to_controller
+    real_changed = event_manager_module.event_manager.device_changed
+    missing = object()
+
+    def send_to_controller(params, method="send_websocket", server_url=None):
+        if method == "send_websocket" and not params.get("session_id"):
+            return None
+        return real_send(params, method=method, server_url=server_url)
+
+    def device_changed(device, data=None):
+        if data and data.get("session_id"):
+            return real_changed(device, data)
+        saved = device.data.pop("session_id", missing)
+        try:
+            return real_changed(device, data)
+        finally:
+            if saved is not missing:
+                device.data["session_id"] = saved
+
+    event_manager_module.send_to_controller = send_to_controller
+    event_manager_module.event_manager.device_changed = device_changed
+
+
 def _install():
     if Manager is None or getattr(Manager, "_zumi_device_resync", False):
         return
     Manager._zumi_device_resync = True
     _ignore_startup_disconnect()
+    _keep_readings_on_the_box()
     original = Manager._send_all_devices
 
     def _send_all_devices(self, server_url=None):

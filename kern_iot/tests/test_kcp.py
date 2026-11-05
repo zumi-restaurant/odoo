@@ -300,7 +300,11 @@ class TestKernTcpDriver(TestCase):
             "source_unit": "kg",
         }
         self.assertEqual(driver._read_once({"detailed_response": True}), detailed)
-        self.assertEqual(driver._read_once({}), 0)
+        with self.assertLogs(
+            "odoo.addons.iot_drivers.iot_handlers.drivers.kern_tcp_driver",
+            level="WARNING",
+        ):
+            self.assertEqual(driver._read_once({}), 0)
         self.assertEqual(driver.data["scale_status"], "no_connection")
         self.assertTrue(self.created[0][2].closed)
 
