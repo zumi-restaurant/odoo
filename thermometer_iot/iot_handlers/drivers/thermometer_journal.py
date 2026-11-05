@@ -1,4 +1,4 @@
-"""Store one successful reading in Odoo each minute.
+"""Store one successful reading in Odoo every five minutes.
 
 The IoT Box already polls the probe. Odoo.sh cannot open a connection into
 the office network, and this post does not use a browser session. The box
@@ -13,7 +13,7 @@ import urllib.request
 
 _logger = logging.getLogger(__name__)
 
-JOURNAL_SECONDS = 60
+JOURNAL_SECONDS = 300
 _helpers_missing = False
 
 

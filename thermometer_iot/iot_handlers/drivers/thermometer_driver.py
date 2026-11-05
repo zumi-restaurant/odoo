@@ -214,7 +214,7 @@ class ThermometerDriver(Driver):
                 self.device_identifier, payload["temperature_status"], detail,
             )
         # The live value stays on this box. A separate journal stores one row
-        # per minute. Driver.action() still answers the session that asks.
+        # every five minutes. Driver.action() still answers the session that asks.
 
     def _handle_connection_failure(self, exc):
         # Leave the reported list. The interface adds the probe again only

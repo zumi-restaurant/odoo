@@ -1,8 +1,9 @@
 """Serve DS18B20 readings to the Odoo IoT Box.
 
 Run this on the Raspberry Pi that has the probe wired to GPIO4, not on the
-IoT Box. Each connection accepts ``T <serial>`` and answers with one line,
-``<serial> <celsius>``. A line is sent only after the kernel reports CRC YES.
+IoT Box. ``L`` answers with every ``28-*`` serial on the bus, without starting
+a conversion. ``T <serial>`` answers with one line, ``<serial> <celsius>``,
+and only after the kernel reports CRC YES.
 
 When ODOO_URL and ODOO_API_KEY are set, a valid reading is also stored through
 JSON-2 as thermometer.reading. The port stays on the local network.
@@ -50,8 +51,25 @@ def format_line(serial: str, temperature: Decimal) -> str:
     return f"{serial.lower()} {quantized}\r\n"
 
 
-def response_for(command: str, readings: dict[str, Decimal]) -> str:
+def list_serials(root: Path) -> list[str]:
+    """Directory names only. Reading w1_slave would start a conversion."""
+    if not root.is_dir():
+        return []
+    return sorted(
+        path.name.lower()
+        for path in root.glob("28-*")
+        if path.is_dir()
+    )
+
+
+def response_for(command: str, readings: dict[str, Decimal], serials: list[str] | None = None) -> str:
     parts = command.strip().split()
+    if len(parts) == 1 and parts[0] == "L":
+        names = serials if serials is not None else sorted(readings)
+        names = sorted(name.lower() for name in names)
+        if not names:
+            return "NONE\r\n"
+        return " ".join(names) + "\r\n"
     if len(parts) == 1 and parts[0] == "T":
         if len(readings) != 1:
             return "ERR\r\n"
@@ -113,7 +131,10 @@ class ThermometerHandler(socketserver.StreamRequestHandler):
             if not line:
                 return
             command = line.decode("ascii", errors="replace")
-            payload = response_for(command, read_devices(self.server.w1_root))
+            if command.strip() == "L":
+                payload = response_for(command, {}, list_serials(self.server.w1_root))
+            else:
+                payload = response_for(command, read_devices(self.server.w1_root))
             self.wfile.write(payload.encode("ascii"))
             self.wfile.flush()
 
@@ -155,7 +176,7 @@ def main() -> None:
     api_key = _env("ODOO_API_KEY")
     if url and api_key:
         database = _env("ODOO_DB")
-        interval = float(_env("THERMOMETER_LOG_INTERVAL") or "60")
+        interval = float(_env("THERMOMETER_LOG_INTERVAL") or "300")
 
         def post(serial, temperature):
             post_reading(url, database, api_key, serial, temperature)

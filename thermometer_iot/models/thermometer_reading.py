@@ -26,21 +26,25 @@ class ThermometerReading(models.Model):
 
     @api.model
     def log_reading(self, sensor_serial, temperature):
-        """Store one Celsius reading for this clock minute.
+        """Store one Celsius reading for this five-minute block.
 
-        A second call for the same sensor in the same minute returns the row
-        that is already there.
+        A second call for the same sensor in the same block returns the row
+        that is already there. Blocks start at :00, :05, :10 and so on.
         """
         serial = str(sensor_serial).strip().lower()
         value = self._celsius(temperature)
         now = fields.Datetime.now()
         if isinstance(now, str):
             now = fields.Datetime.to_datetime(now)
-        minute_start = now.replace(second=0, microsecond=0)
+        block_start = now.replace(
+            minute=(now.minute // 5) * 5,
+            second=0,
+            microsecond=0,
+        )
         existing = self.search([
             ("sensor_serial", "=", serial),
-            ("measured_at", ">=", minute_start),
-            ("measured_at", "<", minute_start + timedelta(minutes=1)),
+            ("measured_at", ">=", block_start),
+            ("measured_at", "<", block_start + timedelta(minutes=5)),
         ], limit=1)
         if existing:
             return existing.id

@@ -1,10 +1,12 @@
-"""Report a configured DS18B20 host only while its TCP port accepts a connection.
+"""Report every DS18B20 the thermometer host currently has on its bus.
 
-A probe that stops answering is left out of the box report. Odoo keeps the
-record and marks it disconnected. It is reported again when the port answers.
+The host answers ``L`` with the serials it sees. A probe that disappears is
+left out of the box report. Odoo keeps the record and marks it disconnected.
+It is reported again when the host lists it.
 """
 
 import logging
+import re
 import socket
 import time
 
@@ -12,39 +14,52 @@ from odoo.addons.iot_drivers.interface import Interface
 
 _logger = logging.getLogger(__name__)
 
-# Addresses live only here. Add one dict per probe. The identifier is stored
-# on the Odoo IoT device, so it must stay stable across restarts.
-THERMOMETERS = (
+# The Raspberry Pi address lives only here. Probes are not listed: the host
+# reports whichever DS18B20 is wired when the box asks.
+HOSTS = (
     {
-        "identifier": "thermometer-28-0b2574ff5d82",
-        "name": "DS18B20",
         "host": "192.168.178.38",
         "port": 8071,
         "protocol": "ds18b20",
-        "sensor_serial": "28-0b2574ff5d82",
     },
 )
 
-PROBE_TIMEOUT = 1.0
+PROBE_TIMEOUT = 3.0
 PROBE_AGAIN_AFTER = 15.0
+_SERIAL_RE = re.compile(r"28-[0-9a-f]{12}\Z")
 
 
-def connected_driver(identifier):
-    """The live driver, if this probe is already registered on the box."""
+def sensors_on_host(host, port, timeout=PROBE_TIMEOUT):
+    """Serials from ``L``, an empty list when the bus is empty, or None.
+
+    None means the host did not answer or does not understand ``L``. Callers
+    leave that host out of this report and try again after the quiet window.
+    """
     try:
-        from odoo.addons.iot_drivers.main import iot_devices
-    except Exception:
-        return None
-    return iot_devices.get(identifier)
-
-
-def port_accepts_connection(host, port, timeout=PROBE_TIMEOUT):
-    """Open and close one TCP connection. The thermometer driver is not running yet."""
-    try:
-        with socket.create_connection((host, int(port)), timeout=timeout):
-            return True
+        with socket.create_connection((host, int(port)), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(b"L\r\n")
+            data = b""
+            while b"\n" not in data:
+                chunk = sock.recv(1024)
+                if not chunk:
+                    break
+                data += chunk
+                if len(data) > 4096:
+                    break
     except OSError:
-        return False
+        return None
+    text = data.decode("ascii", errors="replace").strip()
+    if text == "NONE":
+        return []
+    serials = []
+    for token in text.split():
+        serial = token.lower()
+        if _SERIAL_RE.fullmatch(serial) and serial not in serials:
+            serials.append(serial)
+    if not serials:
+        return None
+    return serials
 
 
 class ThermometerInterface(Interface):
@@ -57,30 +72,30 @@ class ThermometerInterface(Interface):
     def get_devices(self):
         devices = {}
         now = time.monotonic()
-        for probe in THERMOMETERS:
-            identifier = probe.get("identifier")
-            if not identifier or identifier in devices:
-                _logger.error("Thermometer identifier missing or duplicated: %s", identifier)
-                continue
-            if self._reportable(identifier, probe, now):
-                devices[identifier] = dict(probe)
+        for host in HOSTS:
+            for serial in self._serials(host, now):
+                identifier = "thermometer-" + serial
+                devices[identifier] = {
+                    "identifier": identifier,
+                    "name": "DS18B20 " + serial[-4:],
+                    "host": host["host"],
+                    "port": int(host["port"]),
+                    "protocol": host.get("protocol") or "ds18b20",
+                    "sensor_serial": serial,
+                }
         return devices
 
-    def _reportable(self, identifier, probe, now):
-        # A connected driver already holds the socket. A second probe would
-        # race that connection.
-        current = connected_driver(identifier)
-        if current is not None and getattr(current, "reachable", False):
-            self._quiet_until.pop(identifier, None)
-            return True
-        if self._quiet_until.get(identifier, 0) > now:
-            return False
-        if port_accepts_connection(probe["host"], probe["port"]):
-            self._quiet_until.pop(identifier, None)
-            return True
-        self._quiet_until[identifier] = now + PROBE_AGAIN_AFTER
-        _logger.info(
-            "Thermometer %s at %s:%s is not answering",
-            identifier, probe.get("host"), probe.get("port"),
-        )
-        return False
+    def _serials(self, host, now):
+        address = (host["host"], int(host["port"]))
+        if self._quiet_until.get(address, 0) > now:
+            return []
+        serials = sensors_on_host(address[0], address[1])
+        if serials is None:
+            self._quiet_until[address] = now + PROBE_AGAIN_AFTER
+            _logger.info(
+                "Thermometer host %s:%s did not list its probes",
+                address[0], address[1],
+            )
+            return []
+        self._quiet_until.pop(address, None)
+        return serials

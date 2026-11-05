@@ -5,6 +5,7 @@ The fake socket does not replace a test on the IoT Box.
 
 import importlib.util
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -116,6 +117,18 @@ class TestThermometerProtocol(TestCase):
         self.assertEqual(server.response_for("T 28-bbbbbbbbbbbb\r\n", readings), "ERR\r\n")
         single = {_SERIAL: Decimal("23.000")}
         self.assertEqual(server.response_for("T\r\n", single), "28-0b2574ff5d82 23.000\r\n")
+
+    def test_list_returns_serials_without_using_the_temperature(self):
+        self.assertEqual(
+            server.response_for("L\r\n", {}, ["28-bbbbbbbbbbbb", _SERIAL.upper()]),
+            "28-0b2574ff5d82 28-bbbbbbbbbbbb\r\n",
+        )
+        self.assertEqual(server.response_for("L\r\n", {}, []), "NONE\r\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "28-aaaaaaaaaaaa").mkdir()
+            (root / "w1_bus_master1").mkdir()
+            self.assertEqual(server.list_serials(root), ["28-aaaaaaaaaaaa"])
 
     def test_journal_body_keeps_three_decimal_places(self):
         body = server.journal_body(_SERIAL.upper(), Decimal("23"))
@@ -325,7 +338,7 @@ class TestThermometerDriver(TestCase):
         self.assertTrue(self.created[0][2].closed)
         self.assertIsNone(driver._socket)
 
-    def test_journal_stores_one_reading_per_minute(self):
+    def test_journal_stores_one_reading_per_five_minutes(self):
         journal = self.modules["journal"]
         calls = []
 
@@ -335,10 +348,10 @@ class TestThermometerDriver(TestCase):
 
         payload = {"status": "success", "result": 23, "sensor_serial": _SERIAL}
         last = journal.store_reading(payload, post, now=120, last_minute=None)
-        last = journal.store_reading(payload, post, now=150, last_minute=last)
-        last = journal.store_reading(payload, post, now=180, last_minute=last)
+        last = journal.store_reading(payload, post, now=200, last_minute=last)
+        last = journal.store_reading(payload, post, now=300, last_minute=last)
         self.assertEqual(calls, [23, 23])
-        self.assertEqual(last, 3)
+        self.assertEqual(last, 1)
 
     def test_journal_retries_the_same_minute_after_a_failed_post(self):
         journal = self.modules["journal"]
@@ -352,7 +365,7 @@ class TestThermometerDriver(TestCase):
         last = journal.store_reading(payload, post, now=120, last_minute=None)
         self.assertIsNone(last)
         last = journal.store_reading(payload, post, now=121, last_minute=last)
-        self.assertEqual(last, 2)
+        self.assertEqual(last, 0)
         self.assertEqual(len(calls), 2)
 
     def test_journal_ignores_a_failed_reading(self):
@@ -376,67 +389,76 @@ class TestThermometerDriver(TestCase):
         self.assertTrue(driver._stopped.is_set())
         self.assertIsNone(driver._socket)
 
-    def test_interface_lists_a_probe_only_when_its_port_answers(self):
+    def test_interface_lists_a_probe_only_when_its_host_answers(self):
         interface_module = self.modules["interface"]
-        original = interface_module.THERMOMETERS
+        original = interface_module.HOSTS
         probes = []
 
-        def probe(host, port, timeout=1.0):
+        def probe(host, port, timeout=3.0):
             probes.append((host, port, timeout))
-            return host == "10.0.0.8"
+            if host == "10.0.0.8":
+                return ["28-aaaaaaaaaaaa"]
+            return None
 
-        interface_module.THERMOMETERS = (
+        interface_module.HOSTS = (
             original[0],
-            {
-                "identifier": "thermometer-28-aaaaaaaaaaaa",
-                "name": "DS18B20 second",
-                "host": "10.0.0.8",
-                "port": 8071,
-                "protocol": "ds18b20",
-                "sensor_serial": "28-aaaaaaaaaaaa",
-            },
+            {"host": "10.0.0.8", "port": 8071, "protocol": "ds18b20"},
         )
-        original_probe = interface_module.port_accepts_connection
-        interface_module.port_accepts_connection = probe
+        original_probe = interface_module.sensors_on_host
+        interface_module.sensors_on_host = probe
         try:
             interface = interface_module.ThermometerInterface()
             devices = interface.get_devices()
             self.assertEqual(set(devices), {"thermometer-28-aaaaaaaaaaaa"})
             self.assertEqual(devices["thermometer-28-aaaaaaaaaaaa"]["host"], "10.0.0.8")
+            self.assertEqual(
+                devices["thermometer-28-aaaaaaaaaaaa"]["sensor_serial"],
+                "28-aaaaaaaaaaaa",
+            )
             devices["thermometer-28-aaaaaaaaaaaa"]["host"] = "changed"
             self.assertEqual(set(interface.get_devices()), {"thermometer-28-aaaaaaaaaaaa"})
         finally:
-            interface_module.THERMOMETERS = original
-            interface_module.port_accepts_connection = original_probe
+            interface_module.HOSTS = original
+            interface_module.sensors_on_host = original_probe
         self.assertEqual(
             [host for host, _port, _timeout in probes],
             ["192.168.178.38", "10.0.0.8", "10.0.0.8"],
         )
         self.assertEqual(original[0]["host"], "192.168.178.38")
+        self.assertNotIn("sensor_serial", original[0])
         self.assertEqual(_INTERFACE_PATH.read_text().count("192.168.178.38"), 1)
         driver_cls = self.modules["driver"].ThermometerDriver
-        self.assertTrue(driver_cls.supported(original[0]))
+        self.assertTrue(driver_cls.supported({
+            "host": "192.168.178.38",
+            "port": 8071,
+            "protocol": "ds18b20",
+        }))
         self.assertFalse(driver_cls.supported({"host": "10.0.0.8", "port": 8071}))
 
-    def test_interface_keeps_a_connected_probe_without_opening_another_socket(self):
+    def test_interface_adds_a_serial_the_host_reports_later(self):
         interface_module = self.modules["interface"]
+        answers = [
+            ["28-aaaaaaaaaaaa"],
+            ["28-aaaaaaaaaaaa", "28-bbbbbbbbbbbb"],
+        ]
 
-        class Live:
-            reachable = True
+        def probe(host, port, timeout=3.0):
+            return answers.pop(0)
 
-        def probe(host, port, timeout=1.0):
-            raise AssertionError("probe while the driver is connected")
-
-        original_lookup = interface_module.connected_driver
-        original_probe = interface_module.port_accepts_connection
-        interface_module.connected_driver = lambda identifier: Live()
-        interface_module.port_accepts_connection = probe
+        original_probe = interface_module.sensors_on_host
+        interface_module.sensors_on_host = probe
         try:
-            devices = interface_module.ThermometerInterface().get_devices()
+            interface = interface_module.ThermometerInterface()
+            first = interface.get_devices()
+            second = interface.get_devices()
         finally:
-            interface_module.connected_driver = original_lookup
-            interface_module.port_accepts_connection = original_probe
-        self.assertEqual(set(devices), {"thermometer-28-0b2574ff5d82"})
+            interface_module.sensors_on_host = original_probe
+        self.assertEqual(set(first), {"thermometer-28-aaaaaaaaaaaa"})
+        self.assertEqual(set(second), {
+            "thermometer-28-aaaaaaaaaaaa",
+            "thermometer-28-bbbbbbbbbbbb",
+        })
+        self.assertEqual(second["thermometer-28-bbbbbbbbbbbb"]["name"], "DS18B20 bbbb")
 
     def _driver(self):
         self.driver = self.modules["driver"].ThermometerDriver("thermometer-test", {
