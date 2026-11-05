@@ -217,7 +217,7 @@ class TestKernTcpDriver(TestCase):
         driver_module = self.modules["driver"]
         self._original_connect = driver_module.socket.create_connection
         driver_module.socket.create_connection = self._connect
-        driver_module.event_manager.events.clear()
+        self.modules["events"].event_manager.events.clear()
         self.driver = None
 
     def tearDown(self):
@@ -277,11 +277,17 @@ class TestKernTcpDriver(TestCase):
         second = b"S D      1.251 kg\r\nS S      1.250 kg\r\n"
         self.scripts = [[first, second]]
         driver = self._driver()
+        published = []
+
+        class RecordingDict(dict):
+            def update(self, payload):
+                published.append((payload["result"], payload["stable"]))
+                super().update(payload)
+
+        driver.data = RecordingDict(driver.data)
         driver._publish_readings(driver._request_weight())
         driver._publish_readings(driver._request_weight())
-        events = self.modules["driver"].event_manager.events
-        self.assertEqual([event["result"] for event in events], [1250, 1251, 1250])
-        self.assertEqual([event["stable"] for event in events], [True, False, True])
+        self.assertEqual(published, [(1250, True), (1251, False), (1250, True)])
         self.assertEqual(len(self.created), 1)
 
     def test_read_once_returns_grams_and_failure_reports_no_connection(self):
@@ -329,11 +335,9 @@ class TestKernTcpDriver(TestCase):
         self.modules["driver"].socket.create_connection = connect
         driver.start()
         deadline = time.monotonic() + 2
-        events = self.modules["driver"].event_manager.events
-        while time.monotonic() < deadline and not events:
+        while time.monotonic() < deadline and driver.data.get("result") != 382:
             time.sleep(0.01)
-        self.assertTrue(events, "reader thread published no weight")
-        self.assertEqual(events[0]["result"], 382)
+        self.assertEqual(driver.data.get("result"), 382)
         driver.disconnect()
         driver.join(timeout=2)
         self.assertFalse(driver.is_alive())

@@ -10,7 +10,6 @@ import socket
 from threading import Lock
 
 from odoo.addons.iot_drivers.driver import Driver
-from odoo.addons.iot_drivers.event_manager import event_manager
 from odoo.addons.iot_drivers.iot_handlers.drivers.thermometer_protocol import (
     LineBuffer,
     TemperatureReading,
@@ -178,7 +177,9 @@ class ThermometerDriver(Driver):
                 "Thermometer %s reports %s%s",
                 self.device_identifier, payload["temperature_status"], detail,
             )
-        event_manager.device_changed(self)
+        # The value stays on this box. Odoo 20 rejects a push that has no
+        # browser session, and a poll has none. Driver.action() reports the
+        # reading when a session asks for it.
 
     def _handle_connection_failure(self, exc):
         self._close_socket()

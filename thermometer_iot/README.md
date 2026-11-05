@@ -34,7 +34,7 @@ and waits for one CRLF line:
 | `invalid` | `ERR`, a bad line, or the wrong serial | `error` | `0` |
 | `no_connection` | TCP connect, read, or timeout failed | `error` | `0` |
 
-Odoo receives the live value through `event_manager.device_changed`. The same value is not sent again until it changes.
+A background poll keeps the value on the IoT Box and does not post it to Odoo. Odoo 20 rejects that post when it has no browser session. `read_once` still returns the value to the session that asked for it. The same value is not stored again until it changes.
 
 ## Journal
 

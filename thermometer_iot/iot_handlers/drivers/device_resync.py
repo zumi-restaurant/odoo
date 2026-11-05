@@ -72,44 +72,39 @@ def _ignore_startup_disconnect():
 def _keep_readings_on_the_box():
     """Odoo 20 rejects /iot/box/send_websocket when session_id is missing.
 
-    A background poll has no browser session. Sending it writes a traceback
-    on every temperature or weight change. An action result includes the
-    session, and that result is still delivered.
+    device_changed posts every reading. A poll has no browser session, so
+    each temperature or weight change became a traceback. An action result
+    includes the session and is still delivered. Re-apply the guard after a
+    reload: the server recreates this module's globals and drops an earlier
+    assignment.
     """
     from odoo.addons.iot_drivers import event_manager as event_manager_module
+    from odoo.addons.iot_drivers import websocket_client as websocket_module
 
-    if getattr(event_manager_module, "_zumi_skip_unsolicited", False):
+    current = event_manager_module.EventManager.device_changed.__globals__.get("send_to_controller")
+    if getattr(current, "_zumi_skip_unsolicited", False):
         return
-    event_manager_module._zumi_skip_unsolicited = True
-    real_send = event_manager_module.send_to_controller
-    real_changed = event_manager_module.event_manager.device_changed
-    missing = object()
+    real_send = websocket_module.send_to_controller
 
     def send_to_controller(params, method="send_websocket", server_url=None):
         if method == "send_websocket" and not params.get("session_id"):
             return None
         return real_send(params, method=method, server_url=server_url)
 
-    def device_changed(device, data=None):
-        if data and data.get("session_id"):
-            return real_changed(device, data)
-        saved = device.data.pop("session_id", missing)
-        try:
-            return real_changed(device, data)
-        finally:
-            if saved is not missing:
-                device.data["session_id"] = saved
-
+    send_to_controller._zumi_skip_unsolicited = True
+    websocket_module.send_to_controller = send_to_controller
     event_manager_module.send_to_controller = send_to_controller
-    event_manager_module.event_manager.device_changed = device_changed
+    event_manager_module.EventManager.device_changed.__globals__["send_to_controller"] = send_to_controller
 
 
 def _install():
-    if Manager is None or getattr(Manager, "_zumi_device_resync", False):
+    if Manager is None:
         return
-    Manager._zumi_device_resync = True
     _ignore_startup_disconnect()
     _keep_readings_on_the_box()
+    if getattr(Manager, "_zumi_device_resync", False):
+        return
+    Manager._zumi_device_resync = True
     original = Manager._send_all_devices
 
     def _send_all_devices(self, server_url=None):

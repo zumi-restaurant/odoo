@@ -1,7 +1,8 @@
 {
     "name": "KERN IoT Scale",
     "summary": "IoT Box driver for KERN IXC scales using KCP over TCP",
-    "version": "20.0.1.0.0",
+    "version": "20.0.1.0.1",
+    "author": "Zumi Restaurant",
     "category": "Internet of Things",
     "license": "LGPL-3",
     "depends": ["iot"],

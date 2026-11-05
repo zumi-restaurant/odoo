@@ -26,11 +26,11 @@ S S      0.382 kg
 
 `kg` and `g` are converted with `decimal.Decimal`. Whole grams are sent as integers.
 
-Odoo receives the reading through `event_manager.device_changed`. The standard action is `read_once`. With `detailed_response`, that action also returns `stable`, `scale_status`, and the source weight.
+A background poll keeps the weight on the IoT Box and does not post it to Odoo. Odoo 20 rejects that post when it has no browser session. The standard action is `read_once`. With `detailed_response`, that action also returns `stable`, `scale_status`, and the source weight.
 
 ## Connection
 
-Each scale has one driver thread and one socket. The thread sends `SI`, keeps bytes until CRLF, and sends the next command only after the current response. A lost connection closes that socket and opens one new socket. Odoo is notified when the weight or status changes, not on every identical poll.
+Each scale has one driver thread and one socket. The thread sends `SI`, keeps bytes until CRLF, and sends the next command only after the current response. A lost connection closes that socket and opens one new socket. The stored weight changes when the weight or status changes, not on every identical poll.
 
 The interface does not connect. It only reports the scales below, every 3 seconds, so a reconnect does not register a second device.
 

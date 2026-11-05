@@ -178,7 +178,7 @@ class TestThermometerDriver(TestCase):
         driver_module = self.modules["driver"]
         self._original_connect = driver_module.socket.create_connection
         driver_module.socket.create_connection = self._connect
-        driver_module.event_manager.events.clear()
+        self.modules["events"].event_manager.events.clear()
         self.driver = None
 
     def tearDown(self):
@@ -239,11 +239,18 @@ class TestThermometerDriver(TestCase):
             b"28-0b2574ff5d82 23.125\r\n",
         ]]
         driver = self._driver()
+        published = []
+
+        class RecordingDict(dict):
+            def update(self, payload):
+                published.append(payload["result"])
+                super().update(payload)
+
+        driver.data = RecordingDict(driver.data)
         for _ in range(3):
             driver._publish_reading(driver._request_temperature())
-        events = self.modules["driver"].event_manager.events
-        self.assertEqual([event["result"] for event in events], [23, 23.125])
-        self.assertEqual(events[0]["sensor_serial"], _SERIAL)
+        self.assertEqual(published, [23, 23.125])
+        self.assertEqual(driver.data["sensor_serial"], _SERIAL)
         self.assertEqual(len(self.created), 1)
 
     def test_read_once_returns_celsius_and_failure_reports_no_connection(self):
@@ -290,11 +297,9 @@ class TestThermometerDriver(TestCase):
         self.modules["driver"].socket.create_connection = connect
         driver.start()
         deadline = time.monotonic() + 2
-        events = self.modules["driver"].event_manager.events
-        while time.monotonic() < deadline and not events:
+        while time.monotonic() < deadline and driver.data.get("result") != 23:
             time.sleep(0.01)
-        self.assertTrue(events, "reader thread published no temperature")
-        self.assertEqual(events[0]["result"], 23)
+        self.assertEqual(driver.data.get("result"), 23)
         driver.disconnect()
         driver.join(timeout=2)
         self.assertFalse(driver.is_alive())
