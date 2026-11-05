@@ -233,6 +233,24 @@ class TestThermometerDriver(TestCase):
         self.assertFalse(self.created[1][2].closed)
         self.assertIs(driver._socket, self.created[1][2])
 
+    def test_select_timeout_closes_the_socket_before_recv(self):
+        self.scripts = [[b"28-0b2574ff5d82 23.000\r\n"]]
+        driver = self._driver()
+        driver_module = self.modules["driver"]
+
+        def nothing_readable(read_list, write_list, error_list, timeout=None):
+            return [], [], []
+
+        original = driver_module.select.select
+        driver_module.select.select = nothing_readable
+        try:
+            with self.assertRaises(TimeoutError):
+                driver._request_temperature()
+        finally:
+            driver_module.select.select = original
+        self.assertTrue(self.created[0][2].closed)
+        self.assertEqual(self.created[0][2].chunks, [b"28-0b2574ff5d82 23.000\r\n"])
+
     def test_changed_readings_are_published_and_duplicates_are_not(self):
         self.scripts = [[
             b"28-0b2574ff5d82 23.000\r\n",

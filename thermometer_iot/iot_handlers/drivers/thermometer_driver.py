@@ -6,6 +6,7 @@ wired to GPIO4. This process runs on the IoT Box.
 """
 
 import logging
+import select
 import socket
 from threading import Lock
 
@@ -90,11 +91,20 @@ class ThermometerDriver(Driver):
             with self._state_lock:
                 self._backoff = self._backoff_start
             payload = self._publish_reading(reading)
+            previous_minute = self._journal_minute
             self._journal_minute = store_reading(
                 payload,
                 post_reading,
                 last_minute=self._journal_minute,
             )
+            if (
+                self._journal_minute is not None
+                and self._journal_minute != previous_minute
+            ):
+                _logger.info(
+                    "Thermometer %s stored %s C",
+                    self.device_identifier, payload.get("result"),
+                )
             if self._stopped.wait(self._poll_interval):
                 break
         self._close_socket()
@@ -156,6 +166,7 @@ class ThermometerDriver(Driver):
         while True:
             if self._stopped.is_set():
                 raise ConnectionError("driver stopped")
+            self._wait_readable(sock)
             chunk = sock.recv(256)
             if not chunk:
                 raise ConnectionError("thermometer closed the connection")
@@ -164,6 +175,16 @@ class ThermometerDriver(Driver):
                 return lines[-1]
             if overflow:
                 raise ConnectionError("thermometer line exceeded")
+
+    def _wait_readable(self, sock):
+        # settimeout alone has stayed blocked on this box after connect.
+        # select uses its own deadline, so a silent peer cannot hold the thread.
+        try:
+            readable, _, _ = select.select([sock], [], [], self._read_timeout)
+        except (TypeError, ValueError):
+            return
+        if not readable:
+            raise TimeoutError("thermometer timed out")
 
     def _publish_reading(self, reading):
         payload = reading_payload(reading)

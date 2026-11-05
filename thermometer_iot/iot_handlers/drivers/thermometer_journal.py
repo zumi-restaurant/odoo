@@ -39,11 +39,13 @@ def store_reading(payload, post, now=None, last_minute=None):
 def post_reading(payload, timeout=5):
     target = _odoo_target()
     if not target:
+        _logger.warning("Thermometer journal has no Odoo server configured")
         return False
     url, identifier, token = target
     serial = payload.get("sensor_serial") or ""
     temperature = payload.get("result")
     if not serial or temperature is None:
+        _logger.warning("Thermometer journal skipped an incomplete reading")
         return False
     body = json.dumps({
         "params": {
@@ -77,7 +79,10 @@ def post_reading(payload, timeout=5):
         _logger.warning("Odoo rejected thermometer reading for %s", serial)
         return False
     result = data.get("result") if isinstance(data, dict) else data
-    return bool(result)
+    if not result:
+        _logger.warning("Odoo did not store thermometer reading for %s", serial)
+        return False
+    return True
 
 
 def _odoo_target():
