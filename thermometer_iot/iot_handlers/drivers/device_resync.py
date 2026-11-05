@@ -1,25 +1,22 @@
-"""Report the connected drivers to Odoo again after a device record is deleted.
-
-The IoT Box normally sends its device list once, when that list changes.
-Deleting the record in Odoo does not change the list on the box, so the
-record stays gone. This thread sends the current drivers on a short interval.
+"""Make the normal device report find this box.
 
 Odoo 20 finds the box by token, then by the ``mac`` value, which it compares
 to the box serial number. The token saved on this box does not match, and the
 Ethernet address is not the serial, so the stock report never lands. The
 report below uses the serial number for that lookup.
+
+The box already sends the list when a driver connects or disconnects. It does
+not send the list on a timer. A deleted thermometer or KERN record is put
+back by the Odoo module, without another report.
 """
 
 import logging
-import threading
 import time
 
 _logger = logging.getLogger(__name__)
 
-_RESEND_SECONDS = 15
-
 try:
-    from odoo.addons.iot_drivers.main import Manager, iot_devices, manager
+    from odoo.addons.iot_drivers.main import Manager, iot_devices
     from odoo.addons.iot_drivers.tools import helpers, system
 except ImportError:
     Manager = None
@@ -120,19 +117,7 @@ def _install():
             system.get_mac_address = real_mac
 
     Manager._send_all_devices = _send_all_devices
-
-    def _loop():
-        time.sleep(5)
-        while True:
-            try:
-                if iot_devices:
-                    manager._send_all_devices()
-            except Exception:
-                _logger.exception("Could not report IoT devices to Odoo")
-            time.sleep(_RESEND_SECONDS)
-
-    threading.Thread(target=_loop, name="zumi-device-resync", daemon=True).start()
-    _logger.info("IoT device resync started, every %s s", _RESEND_SECONDS)
+    _logger.info("IoT device report uses the box serial")
 
 
 _install()

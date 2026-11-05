@@ -1,7 +1,7 @@
 {
     "name": "Thermometer IoT",
     "summary": "IoT Box driver for a DS18B20 on the local network",
-    "version": "20.0.1.0.4",
+    "version": "20.0.1.0.5",
     "author": "Zumi Restaurant",
     "category": "Internet of Things",
     "license": "LGPL-3",
