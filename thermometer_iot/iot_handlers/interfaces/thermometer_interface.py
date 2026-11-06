@@ -65,6 +65,12 @@ def sensors_on_host(host, port, timeout=PROBE_TIMEOUT):
     return serials
 
 
+def live_devices():
+    """The box device table. Tests replace this."""
+    from odoo.addons.iot_drivers.main import iot_devices
+    return iot_devices
+
+
 class ThermometerInterface(Interface):
     _loop_delay = 3
 
@@ -73,6 +79,34 @@ class ThermometerInterface(Interface):
         self._quiet_until = {}
         self._last_serials = {}
         self._failures = {}
+
+    def run(self):
+        # The stock loop leaves a driver that exited in the detected set, so
+        # the probe stays missing until the process restarts.
+        while True:
+            try:
+                devices = self.get_devices()
+                self._revive_dead(devices)
+                self.update_iot_devices(devices)
+            except Exception:
+                _logger.exception("Thermometer interface failed")
+            time.sleep(self._loop_delay)
+
+    def _revive_dead(self, devices):
+        detected = getattr(self, "_detected_devices", None)
+        if not detected:
+            return
+        try:
+            current = live_devices()
+        except Exception:
+            return
+        for identifier in list(detected):
+            if identifier not in devices:
+                continue
+            driver = current.get(identifier) if hasattr(current, "get") else None
+            if driver is not None and driver.is_alive():
+                continue
+            detected.discard(identifier)
 
     def get_devices(self):
         devices = {}

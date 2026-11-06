@@ -130,6 +130,21 @@ class TestThermometerProtocol(TestCase):
             (root / "w1_bus_master1").mkdir()
             self.assertEqual(server.list_serials(root), ["28-aaaaaaaaaaaa"])
 
+    def test_cached_reply_is_immediate_after_one_empty_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = root / "28-aaaaaaaaaaaa"
+            probe.mkdir()
+            (probe / "w1_slave").write_text(_W1_YES, encoding="ascii")
+            cache = server.ProbeCache()
+            self.assertEqual(cache.reply("L\r\n"), "NONE\r\n")
+            cache.sample(root)
+            self.assertEqual(cache.reply("L\r\n"), "28-aaaaaaaaaaaa\r\n")
+            self.assertEqual(
+                cache.reply("T 28-aaaaaaaaaaaa\r\n"),
+                "28-aaaaaaaaaaaa 23.000\r\n",
+            )
+
     def test_journal_body_keeps_three_decimal_places(self):
         body = server.journal_body(_SERIAL.upper(), Decimal("23"))
         self.assertEqual(body, {"sensor_serial": _SERIAL, "temperature": "23.000"})
@@ -484,6 +499,29 @@ class TestThermometerDriver(TestCase):
             interface_module.sensors_on_host = original_probe
         both = {"thermometer-28-aaaaaaaaaaaa", "thermometer-28-bbbbbbbbbbbb"}
         self.assertEqual(reports, [both, both, both, set()])
+
+    def test_interface_forgets_a_dead_driver_so_it_can_start_again(self):
+        interface_module = self.modules["interface"]
+
+        class Dead:
+            def is_alive(self):
+                return False
+
+        class Alive:
+            def is_alive(self):
+                return True
+
+        dead = "thermometer-28-aaaaaaaaaaaa"
+        alive = "thermometer-28-bbbbbbbbbbbb"
+        original = interface_module.live_devices
+        interface_module.live_devices = lambda: {alive: Alive(), dead: Dead()}
+        try:
+            interface = interface_module.ThermometerInterface()
+            interface._detected_devices = {dead, alive}
+            interface._revive_dead({dead: {}, alive: {}})
+        finally:
+            interface_module.live_devices = original
+        self.assertEqual(interface._detected_devices, {alive})
 
     def _driver(self):
         self.driver = self.modules["driver"].ThermometerDriver("thermometer-test", {

@@ -133,6 +133,53 @@ def post_reading(base_url: str, database: str, api_key: str, serial: str, temper
         response.read()
 
 
+class ProbeCache:
+    """Last bus sample. Clients never start a conversion themselves.
+
+    Two drivers asking at once used to queue behind the same conversion and
+    the second one exceeded the box timeout. The box then stopped that driver
+    and never started it again. The first ``L`` after this process starts is
+    ``NONE``, so the box forgets those dead drivers and starts them on the
+    next list.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._serials: list[str] = []
+        self._temps: dict[str, Decimal] = {}
+        self._ready = threading.Event()
+        self._announced = False
+
+    def sample(self, root: Path) -> None:
+        serials = list_serials(root)
+        temps = read_devices(root)
+        with self._lock:
+            self._serials = serials
+            self._temps = temps
+        self._ready.set()
+
+    def reply(self, command: str, wait: float = 2.5) -> str:
+        parts = command.strip().split()
+        if parts == ["L"]:
+            with self._lock:
+                if not self._announced:
+                    self._announced = True
+                    return "NONE\r\n"
+                serials = list(self._serials)
+            return response_for("L", {}, serials)
+        if not parts or parts[0] != "T":
+            return "ERR\r\n"
+        self._ready.wait(wait)
+        with self._lock:
+            temps = dict(self._temps)
+        if len(parts) == 1:
+            return response_for("T", temps)
+        temperature = temps.get(parts[1].lower())
+        if temperature is None:
+            return "ERR\r\n"
+        return format_line(parts[1], temperature)
+
+
 class ThermometerHandler(socketserver.StreamRequestHandler):
     def handle(self):
         while True:
@@ -140,10 +187,7 @@ class ThermometerHandler(socketserver.StreamRequestHandler):
             if not line:
                 return
             command = line.decode("ascii", errors="replace")
-            if command.strip() == "L":
-                payload = response_for(command, {}, list_serials(self.server.w1_root))
-            else:
-                payload = response_for(command, read_devices(self.server.w1_root))
+            payload = self.server.cache.reply(command)
             self.wfile.write(payload.encode("ascii"))
             self.wfile.flush()
 
@@ -152,8 +196,9 @@ class ThermometerServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, w1_root: Path):
+    def __init__(self, address, w1_root: Path, cache: ProbeCache):
         self.w1_root = w1_root
+        self.cache = cache
         super().__init__(address, ThermometerHandler)
 
 
@@ -168,6 +213,16 @@ def journal_loop(root: Path, stop: threading.Event, interval: float, post) -> No
                 _LOG.warning("Could not store a reading for %s", serial, exc_info=True)
             except Exception:
                 _LOG.exception("Could not store a reading for %s", serial)
+        if stop.wait(interval):
+            return
+
+
+def sample_loop(cache: ProbeCache, root: Path, stop: threading.Event, interval: float = 2.0) -> None:
+    while not stop.is_set():
+        try:
+            cache.sample(root)
+        except Exception:
+            _LOG.exception("Could not read the 1-Wire bus")
         if stop.wait(interval):
             return
 
@@ -201,7 +256,15 @@ def main() -> None:
     else:
         _LOG.info("ODOO_URL or ODOO_API_KEY is unset, so readings are not stored")
 
-    server = ThermometerServer(("0.0.0.0", port), root)
+    cache = ProbeCache()
+    sampler = threading.Thread(
+        target=sample_loop,
+        args=(cache, root, stop),
+        name="thermometer-sample",
+        daemon=True,
+    )
+    sampler.start()
+    server = ThermometerServer(("0.0.0.0", port), root, cache)
     _LOG.info("Listening on port %s for 1-Wire devices in %s", port, root)
     try:
         server.serve_forever()
