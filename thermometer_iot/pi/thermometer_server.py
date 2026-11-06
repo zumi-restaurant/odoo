@@ -24,6 +24,9 @@ from pathlib import Path
 _MIN_C = Decimal("-55")
 _MAX_C = Decimal("125")
 _LOG = logging.getLogger("thermometer")
+# Reading w1_slave starts a conversion and holds the bus. Two clients at once
+# make one of them time out, so every bus access shares this lock.
+_BUS = threading.Lock()
 
 
 def reading_from_w1_text(text: str) -> Decimal | None:
@@ -53,13 +56,14 @@ def format_line(serial: str, temperature: Decimal) -> str:
 
 def list_serials(root: Path) -> list[str]:
     """Directory names only. Reading w1_slave would start a conversion."""
-    if not root.is_dir():
-        return []
-    return sorted(
-        path.name.lower()
-        for path in root.glob("28-*")
-        if path.is_dir()
-    )
+    with _BUS:
+        if not root.is_dir():
+            return []
+        return sorted(
+            path.name.lower()
+            for path in root.glob("28-*")
+            if path.is_dir()
+        )
 
 
 def response_for(command: str, readings: dict[str, Decimal], serials: list[str] | None = None) -> str:
@@ -84,6 +88,11 @@ def response_for(command: str, readings: dict[str, Decimal], serials: list[str] 
 
 
 def read_devices(root: Path) -> dict[str, Decimal]:
+    with _BUS:
+        return _read_devices(root)
+
+
+def _read_devices(root: Path) -> dict[str, Decimal]:
     found = {}
     if not root.is_dir():
         return found

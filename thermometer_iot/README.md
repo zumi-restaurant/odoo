@@ -54,7 +54,7 @@ Every five minutes, after a successful poll, the IoT Box posts the reading to `/
 
 Each probe has one driver thread and one socket on the IoT Box. The thread sends `T` and the serial, keeps bytes until CRLF, and sends the next command only after the current response.
 
-The interface asks the host for `L` and puts every returned serial in the box report. A serial that is not in the answer is left out. Odoo keeps that device record and marks it disconnected. The next check is local, about 15 seconds later. When the host lists the probe again, one report marks it connected, or creates the record if it was deleted. Plugging in another DS18B20 does not require a new entry in the module.
+The interface asks the host for `L` and puts every returned serial in the box report. A serial that is missing from a successful answer is left out. Odoo keeps that device record and marks it disconnected. A failed or timed-out list keeps the previous probes; they are dropped only after three failures in a row. When the host lists a probe again, one report marks it connected, or creates the record if it was deleted. A single unread does not remove the probe. Plugging in another DS18B20 does not require a new entry in the module.
 
 ## Configuration
 

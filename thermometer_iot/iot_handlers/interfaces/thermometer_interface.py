@@ -24,8 +24,11 @@ HOSTS = (
     },
 )
 
-PROBE_TIMEOUT = 3.0
+PROBE_TIMEOUT = 8.0
 PROBE_AGAIN_AFTER = 15.0
+# One timed-out list is a busy bus, not an empty one. Drop the probes only
+# after this many failed lists in a row.
+FAILURES_BEFORE_REMOVAL = 3
 _SERIAL_RE = re.compile(r"28-[0-9a-f]{12}\Z")
 
 
@@ -68,6 +71,8 @@ class ThermometerInterface(Interface):
     def __init__(self):
         super().__init__()
         self._quiet_until = {}
+        self._last_serials = {}
+        self._failures = {}
 
     def get_devices(self):
         devices = {}
@@ -88,14 +93,25 @@ class ThermometerInterface(Interface):
     def _serials(self, host, now):
         address = (host["host"], int(host["port"]))
         if self._quiet_until.get(address, 0) > now:
-            return []
+            return list(self._last_serials.get(address, []))
         serials = sensors_on_host(address[0], address[1])
         if serials is None:
+            failures = self._failures.get(address, 0) + 1
+            self._failures[address] = failures
             self._quiet_until[address] = now + PROBE_AGAIN_AFTER
+            if failures >= FAILURES_BEFORE_REMOVAL:
+                self._last_serials[address] = []
+                _logger.info(
+                    "Thermometer host %s:%s missed %s lists, reporting no probes",
+                    address[0], address[1], failures,
+                )
+                return []
             _logger.info(
                 "Thermometer host %s:%s did not list its probes",
                 address[0], address[1],
             )
-            return []
+            return list(self._last_serials.get(address, []))
+        self._failures.pop(address, None)
         self._quiet_until.pop(address, None)
+        self._last_serials[address] = list(serials)
         return serials

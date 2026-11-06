@@ -377,7 +377,7 @@ class TestThermometerDriver(TestCase):
         payload = {"status": "error", "result": 0, "sensor_serial": ""}
         self.assertIsNone(journal.store_reading(payload, post, now=120, last_minute=None))
 
-    def test_connection_failure_removes_the_probe_from_the_list(self):
+    def test_connection_failure_retries_without_dropping_the_probe(self):
         driver = self._driver()
         self.assertTrue(driver.reachable)
         with self.assertLogs(
@@ -385,8 +385,8 @@ class TestThermometerDriver(TestCase):
             level="WARNING",
         ):
             driver._handle_connection_failure(OSError("network unreachable"))
-        self.assertFalse(driver.reachable)
-        self.assertTrue(driver._stopped.is_set())
+        self.assertTrue(driver.reachable)
+        self.assertFalse(driver._stopped.is_set())
         self.assertIsNone(driver._socket)
 
     def test_interface_lists_a_probe_only_when_its_host_answers(self):
@@ -459,6 +459,31 @@ class TestThermometerDriver(TestCase):
             "thermometer-28-bbbbbbbbbbbb",
         })
         self.assertEqual(second["thermometer-28-bbbbbbbbbbbb"]["name"], "DS18B20 bbbb")
+
+    def test_interface_keeps_known_probes_until_three_lists_fail(self):
+        interface_module = self.modules["interface"]
+        answers = [
+            ["28-aaaaaaaaaaaa", "28-bbbbbbbbbbbb"],
+            None,
+            None,
+            None,
+        ]
+
+        def probe(host, port, timeout=8.0):
+            return answers.pop(0)
+
+        original_probe = interface_module.sensors_on_host
+        interface_module.sensors_on_host = probe
+        try:
+            interface = interface_module.ThermometerInterface()
+            reports = []
+            for _ in range(4):
+                reports.append(set(interface.get_devices()))
+                interface._quiet_until.clear()
+        finally:
+            interface_module.sensors_on_host = original_probe
+        both = {"thermometer-28-aaaaaaaaaaaa", "thermometer-28-bbbbbbbbbbbb"}
+        self.assertEqual(reports, [both, both, both, set()])
 
     def _driver(self):
         self.driver = self.modules["driver"].ThermometerDriver("thermometer-test", {

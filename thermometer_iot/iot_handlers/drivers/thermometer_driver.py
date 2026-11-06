@@ -29,7 +29,7 @@ from odoo.addons.iot_drivers.iot_handlers.interfaces.thermometer_interface impor
 _logger = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 5
-READ_TIMEOUT = 3
+READ_TIMEOUT = 10
 POLL_INTERVAL = 5
 BACKOFF_START = 1
 BACKOFF_MAX = 10
@@ -87,7 +87,7 @@ class ThermometerDriver(Driver):
                 if not isinstance(exc, OSError):
                     _logger.exception("Thermometer %s reader failed", self.device_identifier)
                 self._handle_connection_failure(exc)
-                break
+                continue
             with self._state_lock:
                 self._backoff = self._backoff_start
             payload = self._publish_reading(reading)
@@ -217,16 +217,18 @@ class ThermometerDriver(Driver):
         # every five minutes. Driver.action() still answers the session that asks.
 
     def _handle_connection_failure(self, exc):
-        # Leave the reported list. The interface adds the probe again only
-        # after its port accepts a new connection.
-        self.reachable = False
+        # A timed-out read is not an unplug. Leaving the device list here
+        # made the interface keep the identifier and never start the thread
+        # again, so Odoo stayed on disconnected while the probe answered.
         self._close_socket()
         _logger.warning(
-            "Thermometer %s at %s:%s stopped answering: %s",
+            "Thermometer %s at %s:%s did not answer, retrying: %s",
             self.device_identifier, self._host, self._port, exc,
         )
         self._publish(no_connection_payload())
-        self.disconnect()
+        if self._stopped.wait(self._backoff):
+            return
+        self._backoff = min(self._backoff * 2, self._backoff_max)
 
     def _active_socket(self):
         with self._socket_lock:
